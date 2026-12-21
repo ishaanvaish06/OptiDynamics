@@ -1,6 +1,6 @@
 # optiDymamics
 
-CLI-driven Python framework for comparative stability analysis of momentum-based optimization methods on convex quadratics.
+Python framework for comparative stability analysis of momentum-based optimization methods on convex quadratics.
 
 ## Installation
 
