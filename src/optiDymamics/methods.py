@@ -170,8 +170,9 @@ def run_polyak_hb(
     f_star_hat = dtype(f_star_exact + fstar_noise)
     x = x0.astype(dtype).copy()
     x_prev = x.copy()
+    grad_prev = np.zeros_like(x)
+    gap_prev = 0.0
     dists, losses, grads = [], [], []
-    eps = dtype(1e-30)
     for k in range(iters):
         if not np.all(np.isfinite(x)):
             if dists:
@@ -185,40 +186,35 @@ def run_polyak_hb(
         grads.append(g)
         grad = A @ x - b
         f_val = float(0.5 * np.dot(x, A @ x) - np.dot(b, x))
-        gap_f = max(f_val - float(f_star_hat), 0.0)
+        gap_k = max(f_val - float(f_star_hat), 0.0)
         g_norm2 = float(np.dot(grad, grad))
-        if not np.isfinite(gap_f) or not np.isfinite(g_norm2) or g_norm2 <= 1e-30:
-            gamma_f = 0.0
-            beta_f = 0.0
+        if not np.isfinite(gap_k) or not np.isfinite(g_norm2) or g_norm2 <= 1e-30:
+            h_k = 0.0
+            m_k = 0.0
             x_next = x.copy()
         elif k == 0:
-            gamma_f = gap_f / g_norm2
-            beta_f = 0.0
-            x_next = x - dtype(gamma_f) * grad
+            h_k = 2.0 * gap_k / g_norm2
+            m_k = 0.0
+            x_next = x - dtype(h_k) * grad
         else:
-            dx = x - x_prev
-            dx_norm2 = float(np.dot(dx, dx))
-            g_dot_dx = float(np.dot(grad, dx))
-            det = g_norm2 * dx_norm2 - g_dot_dx * g_dot_dx
-            if np.isfinite(det) and det > 1e-30 and gap_f > 0.0:
-                gamma_f = (gap_f * dx_norm2) / det
-                beta_f = -(gap_f * g_dot_dx) / det
-                if not np.isfinite(gamma_f) or not np.isfinite(beta_f):
-                    gamma_f = gap_f / g_norm2
-                    beta_f = 0.0
-                    x_next = x - dtype(gamma_f) * grad
-                else:
-                    beta_f = float(np.clip(beta_f, -0.99, 0.99))
-                    x_next = x - dtype(gamma_f) * grad + dtype(beta_f) * dx
+            h_k = 2.0 * gap_k / g_norm2
+            g_dot_gprev = float(np.dot(grad, grad_prev))
+            denom = gap_prev * g_norm2 + gap_k * g_dot_gprev
+            if np.isfinite(denom) and abs(denom) > 1e-30:
+                m_k = -(gap_k * g_dot_gprev) / denom
+                if not np.isfinite(m_k):
+                    m_k = 0.0
             else:
-                gamma_f = gap_f / g_norm2
-                x_next = x - dtype(gamma_f) * grad
+                m_k = 0.0
+            x_next = x - dtype((1.0 + m_k) * h_k) * grad + dtype(m_k) * (x - x_prev)
         if not np.all(np.isfinite(x_next)):
             dists.extend([dists[-1]] * (iters - len(dists)))
             losses.extend([losses[-1]] * (iters - len(losses)))
             grads.extend([grads[-1]] * (iters - len(grads)))
             break
         x_prev = x
+        grad_prev = grad
+        gap_prev = gap_k
         x = x_next
     return {
         "method": "polyak_hb",
