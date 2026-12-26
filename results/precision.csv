@@ -1,0 +1,7 @@
+method,dtype,fstar_noise,final_dist,overshoot
+polyak_hb,float32,0.0,inf,inf
+polyak_hb,float32,1e-06,inf,inf
+polyak_hb,float32,0.001,inf,inf
+polyak_hb,float64,0.0,9.23706055439134e+77,1.3879194994980461e+82
+polyak_hb,float64,1e-06,4.793318142937841e+77,1.3879509668169066e+82
+polyak_hb,float64,0.001,1.6622165717511953e+77,1.4197150495267124e+82
