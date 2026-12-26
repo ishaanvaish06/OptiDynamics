@@ -7,7 +7,7 @@ from optiDymamics.spectra import SPECTRUM_KINDS, make_quadratic
 from optiDymamics.methods import METHODS
 from optiDymamics.stability import compute_boundaries
 from optiDymamics.lyapunov import orvieto_lyapunov
-from optiDymamics.simulate import precision_stress_test, sweep_regimes
+from optiDymamics.simulate import precision_phase_diagram, precision_stress_test, sweep_regimes
 from optiDymamics.report import run_scenarios, write_interactive_html, write_markdown_report
 from optiDymamics.plots import (
     plot_compare,
@@ -16,7 +16,12 @@ from optiDymamics.plots import (
     plot_lyapunov,
     plot_precision,
     plot_regimes,
+    plot_transient_kreiss,
+    plot_phase_diagram,
+    plot_real_validation,
 )
+from optiDymamics.real_benchmarks import run_real_validation
+from optiDymamics.stability import compute_boundaries, compute_transient_kreiss, unrestricted_beta2_sweep
 
 
 def _write_csv(path: str, fieldnames: list[str], rows: list[dict]):
@@ -178,6 +183,22 @@ def _cmd_lyapunov(args):
 def _cmd_precision(args):
     dtypes = tuple(d.strip() for d in args.dtypes.split(",") if d.strip())
     noises = tuple(float(n.strip()) for n in args.fstar_noise.split(",") if n.strip())
+    if args.phase_diagram:
+        kappas = tuple(float(k.strip()) for k in args.kappas.split(",") if k.strip())
+        rows = precision_phase_diagram(
+            kappas=kappas,
+            dtypes=dtypes,
+            fstar_noises=noises,
+            dim=args.dim,
+            iters=args.iters,
+            seed=args.seed,
+        )
+        print(f"phase_diagram rows={len(rows)}")
+        if args.out:
+            _write_csv(args.out, ["method", "dtype", "kappa", "fstar_noise", "iters_to_1e6", "final_rel_err", "overshoot", "status"], rows)
+        if args.plot:
+            plot_phase_diagram(rows, args.plot)
+        return
     rows = precision_stress_test(
         kappa=args.kappa,
         dim=args.dim,
@@ -213,6 +234,47 @@ def _cmd_sweep(args):
         )
     if args.plot:
         plot_regimes(grid_maps, args.plot)
+
+
+def _cmd_verify_polyak(args):
+    A, b, x_star, x0, eigs = make_quadratic(args.dim, args.kappa, kind="geometric", seed=args.seed, dtype=np.float64)
+    res = METHODS["polyak_hb"](A, b, x_star, x0, eigs, iters=args.iters, fstar_noise=0.0, dtype=np.float64)
+    print(f"polyak_hb float64 (d={args.dim}, kappa={args.kappa:g}, iters={args.iters}): final_dist={res['dists'][-1]:.4e}, final_loss={res['losses'][-1]:.4e}")
+    if args.plot:
+        plot_compare([res], args.plot, title=f"Polyak-HB Verification (d={args.dim}, kappa={args.kappa:g})")
+
+
+def _cmd_transient(args):
+    kappas = [float(k.strip()) for k in args.kappa.split(",") if k.strip()]
+    beta2_grid = [float(b.strip()) for b in args.beta2_grid.split(",") if b.strip()]
+    rows = compute_transient_kreiss(kappas, beta2_grid, dim=args.dim, seed=args.seed)
+    print(f"{'kappa':>10} {'beta2':>8} {'rho':>10} {'peak_M':>12} {'kreiss_K':>12} {'K*':>8}")
+    for r in rows:
+        print(f"{r['kappa']:>10.4g} {r['beta2']:>8.3f} {r['rho']:>10.6f} {r['peak_transient']:>12.4e} {r['kreiss_constant']:>12.4e} {r['crossover_k']:>8d}")
+    if args.out:
+        _write_csv(args.out, ["kappa", "beta2", "rho", "peak_transient", "kreiss_constant", "crossover_k"], rows)
+    if args.plot:
+        plot_transient_kreiss(rows, args.plot)
+
+
+def _cmd_unrestricted_beta2(args):
+    rows = unrestricted_beta2_sweep(kappa=args.kappa)
+    violations = [r for r in rows if r["violation"]]
+    max_gap = max(r["gap"] for r in rows)
+    print(f"checked={len(rows)}, violations={len(violations)}, max_gap={max_gap:.4e}")
+    if args.out:
+        _write_csv(args.out, ["beta1", "beta2", "alpha", "rho_endpoints", "rho_interior", "gap", "violation"], rows)
+
+
+def _cmd_validate_real(args):
+    rows = run_real_validation(reg=args.reg, iters=args.iters)
+    print(f"{'problem':<10} {'method':<14} {'beta2':>8} {'final_loss':>12} {'overshoot':>10} {'iters_tol':>10}")
+    for r in rows:
+        print(f"{r['problem']:<10} {r['method']:<14} {r['beta2']:>8.3f} {r['final_loss']:>12.4e} {r['overshoot']:>10.4f} {r['iters_to_tol']:>10d}")
+    if args.out:
+        _write_csv(args.out, ["problem", "method", "beta2", "final_loss", "overshoot", "iters_to_tol"], rows)
+    if args.plot:
+        plot_real_validation(rows, args.plot)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -278,6 +340,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_prc.add_argument("--seed", type=int, default=42)
     p_prc.add_argument("--out", type=str, default=None)
     p_prc.add_argument("--plot", type=str, default=None)
+    p_prc.add_argument("--phase-diagram", action="store_true")
+    p_prc.add_argument("--kappas", type=str, default="1e1,1e2,1e3,1e4,1e5,1e6,1e7")
     p_prc.set_defaults(func=_cmd_precision)
 
     p_swp = sub.add_parser("sweep")
@@ -287,6 +351,35 @@ def build_parser() -> argparse.ArgumentParser:
     p_swp.add_argument("--out", type=str, default=None)
     p_swp.add_argument("--plot", type=str, default=None)
     p_swp.set_defaults(func=_cmd_sweep)
+
+    p_ver = sub.add_parser("verify-polyak")
+    p_ver.add_argument("--dim", type=int, default=1000)
+    p_ver.add_argument("--kappa", type=float, default=1e5)
+    p_ver.add_argument("--iters", type=int, default=2000)
+    p_ver.add_argument("--seed", type=int, default=42)
+    p_ver.add_argument("--plot", type=str, default="results/gate0_polyak_verify.png")
+    p_ver.set_defaults(func=_cmd_verify_polyak)
+
+    p_trn = sub.add_parser("transient")
+    p_trn.add_argument("--kappa", type=str, default="10,100,1000,10000")
+    p_trn.add_argument("--beta2-grid", type=str, default="0,0.05,0.1,0.25,0.5")
+    p_trn.add_argument("--dim", type=int, default=50)
+    p_trn.add_argument("--seed", type=int, default=42)
+    p_trn.add_argument("--out", type=str, default=None)
+    p_trn.add_argument("--plot", type=str, default=None)
+    p_trn.set_defaults(func=_cmd_transient)
+
+    p_ub2 = sub.add_parser("unrestricted-beta2")
+    p_ub2.add_argument("--kappa", type=float, default=100.0)
+    p_ub2.add_argument("--out", type=str, default="results/unrestricted_beta2.csv")
+    p_ub2.set_defaults(func=_cmd_unrestricted_beta2)
+
+    p_val = sub.add_parser("validate-real")
+    p_val.add_argument("--reg", type=float, default=1e-4)
+    p_val.add_argument("--iters", type=int, default=300)
+    p_val.add_argument("--out", type=str, default="results/real_validation.csv")
+    p_val.add_argument("--plot", type=str, default="results/real_validation.png")
+    p_val.set_defaults(func=_cmd_validate_real)
 
     return parser
 
