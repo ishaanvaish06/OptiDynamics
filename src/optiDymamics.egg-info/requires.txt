@@ -1,0 +1,9 @@
+numpy>=1.24
+scipy>=1.10
+matplotlib>=3.7
+
+[dev]
+pytest>=7.4
+
+[sdp]
+cvxpy>=1.4
