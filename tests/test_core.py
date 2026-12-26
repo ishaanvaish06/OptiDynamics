@@ -88,3 +88,36 @@ def test_report_pairs_cli(tmp_path):
     assert html_path.exists()
     assert "Comparative Analysis Report" in md_path.read_text()
     assert "Plotly.newPlot" in html_path.read_text()
+
+
+def test_gate0_polyak_hb_converges_float64():
+    A, b, xs, x0, eigs = make_quadratic(100, 1e4, kind="geometric", seed=42, dtype=np.float64)
+    res = METHODS["polyak_hb"](A, b, xs, x0, eigs, iters=500, fstar_noise=0.0, dtype=np.float64)
+    assert np.all(np.isfinite(res["dists"]))
+    assert res["dists"][-1] < res["dists"][0] * 1e-3
+
+
+def test_kreiss_and_peak_transient_bounds():
+    from optiDymamics.stability import kreiss_constant, peak_transient_norm
+
+    eigs = np.array([0.01, 1.0])
+    M = peak_transient_norm(1.5, 0.5, 0.0, eigs, max_k=50)
+    K = kreiss_constant(1.5, 0.5, 0.0, eigs)
+    assert M >= 1.0
+    assert K >= 1.0
+
+
+def test_unrestricted_beta2_finite():
+    from optiDymamics.stability import unrestricted_beta2_sweep
+
+    rows = unrestricted_beta2_sweep(kappa=100.0, n_eig=200)
+    assert len(rows) > 0
+    assert all(np.isfinite(r["gap"]) for r in rows)
+
+
+def test_real_benchmarks_end_to_end():
+    from optiDymamics.real_benchmarks import run_real_validation
+
+    rows = run_real_validation(reg=1e-4, iters=50)
+    assert len(rows) == 6
+    assert all(np.isfinite(r["final_loss"]) for r in rows)
