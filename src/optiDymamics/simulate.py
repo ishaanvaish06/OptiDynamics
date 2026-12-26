@@ -1,6 +1,6 @@
 import numpy as np
 from optiDymamics.spectra import make_quadratic
-from optiDymamics.methods import run_polyak_hb
+from optiDymamics.methods import METHODS, run_polyak_hb
 
 
 def transient_overshoot(dists: np.ndarray) -> float:
@@ -64,6 +64,58 @@ def precision_stress_test(
                 "overshoot": transient_overshoot(res["dists"]),
                 "dists": res["dists"],
             })
+    return rows
+
+
+def precision_phase_diagram(
+    kappas: tuple[float, ...] = (1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7),
+    dtypes: tuple[str, ...] = ("float16", "float32", "float64"),
+    fstar_noises: tuple[float, ...] = (0.0, 1e-12, 1e-8, 1e-6, 1e-3),
+    dim: int = 50,
+    iters: int = 300,
+    seed: int = 42,
+) -> list[dict]:
+    dtype_map = {"float16": np.float16, "float32": np.float32, "float64": np.float64}
+    rows = []
+    for dt_name in dtypes:
+        if dt_name not in dtype_map:
+            continue
+        dt = dtype_map[dt_name]
+        for kappa in kappas:
+            A, b, x_star, x0, eigs = make_quadratic(dim, kappa, kind="geometric", seed=seed, dtype=dt)
+            d0 = float(np.linalg.norm(x0 - x_star))
+            d0 = d0 if d0 > 0 else 1.0
+            for method_name in ("polyak_hb", "cg", "hb"):
+                noises = fstar_noises if method_name == "polyak_hb" else (0.0,)
+                for noise in noises:
+                    if method_name == "polyak_hb":
+                        res = run_polyak_hb(A, b, x_star, x0, eigs, iters=iters, fstar_noise=noise, dtype=dt)
+                    elif method_name == "cg":
+                        res = run_cg(A, b, x_star, x0, iters=iters, dtype=dt)
+                    else:
+                        res = METHODS["hb"](A.astype(np.float64), b.astype(np.float64), x_star.astype(np.float64), x0.astype(np.float64), eigs.astype(np.float64), iters=iters)
+                    dists = res["dists"]
+                    rel_dists = dists / d0
+                    hit = np.where(rel_dists <= 1e-6)[0]
+                    iters_to_1e6 = int(hit[0]) if len(hit) > 0 else -1
+                    final_rel_err = float(rel_dists[-1]) if np.isfinite(rel_dists[-1]) else float("inf")
+                    overshoot = transient_overshoot(dists)
+                    if not np.isfinite(final_rel_err) or final_rel_err > 1e6:
+                        status = "diverged"
+                    elif iters_to_1e6 >= 0:
+                        status = "converged"
+                    else:
+                        status = "stagnated"
+                    rows.append({
+                        "method": method_name,
+                        "dtype": dt_name,
+                        "kappa": float(kappa),
+                        "fstar_noise": float(noise),
+                        "iters_to_1e6": iters_to_1e6,
+                        "final_rel_err": final_rel_err,
+                        "overshoot": overshoot,
+                        "status": status,
+                    })
     return rows
 
 
