@@ -139,3 +139,80 @@ def plot_regimes(grid_maps: dict, out_path: str):
     fig.tight_layout()
     fig.savefig(out_path, dpi=150)
     plt.close(fig)
+
+
+def plot_transient_kreiss(rows: list[dict], out_path: str):
+    _ensure_parent(out_path)
+    kappas = sorted(set(r["kappa"] for r in rows))
+    fig, axes = plt.subplots(1, 3, figsize=(14, 4.2))
+    metrics = [
+        ("rho", "Spectral Radius rho(T)", False),
+        ("peak_transient", "Peak Transient Norm M", True),
+        ("kreiss_constant", "Kreiss Constant K(T)", True),
+    ]
+    for ax, (key, title, logy) in zip(axes, metrics):
+        for kappa in kappas:
+            sub = [r for r in rows if r["kappa"] == kappa]
+            sub.sort(key=lambda r: r["beta2"])
+            b2s = [r["beta2"] for r in sub]
+            vals = [r[key] for r in sub]
+            if logy:
+                ax.semilogy(b2s, vals, marker="o", label=f"kappa={kappa:g}")
+            else:
+                ax.plot(b2s, vals, marker="o", label=f"kappa={kappa:g}")
+        ax.set_xlabel("beta2")
+        ax.set_title(title)
+        ax.grid(True, which="both", alpha=0.3)
+        ax.legend(fontsize=8)
+    fig.tight_layout()
+    fig.savefig(out_path, dpi=150)
+    plt.close(fig)
+
+
+def plot_phase_diagram(rows: list[dict], out_path: str):
+    _ensure_parent(out_path)
+    dtypes = ["float16", "float32", "float64"]
+    kappas = sorted(set(r["kappa"] for r in rows))
+    noises = sorted(set(r["fstar_noise"] for r in rows if r["method"] == "polyak_hb"))
+    status_map = {"converged": 0, "stagnated": 1, "diverged": 2}
+    fig, axes = plt.subplots(1, len(dtypes), figsize=(4.5 * len(dtypes), 4.0), sharey=True)
+    if len(dtypes) == 1:
+        axes = [axes]
+    for ax, dt in zip(axes, dtypes):
+        grid = np.ones((len(noises), len(kappas)))
+        for i, n in enumerate(noises):
+            for j, k in enumerate(kappas):
+                match = [r for r in rows if r["method"] == "polyak_hb" and r["dtype"] == dt and r["kappa"] == k and r["fstar_noise"] == n]
+                if match:
+                    grid[i, j] = status_map.get(match[0]["status"], 1)
+        im = ax.imshow(grid, origin="lower", aspect="auto", cmap="RdYlGn_r", vmin=0, vmax=2)
+        ax.set_xticks(range(len(kappas)))
+        ax.set_xticklabels([f"{k:.0e}" for k in kappas], rotation=45, fontsize=7)
+        ax.set_yticks(range(len(noises)))
+        ax.set_yticklabels([f"{n:g}" for n in noises], fontsize=8)
+        ax.set_title(dt)
+        ax.set_xlabel("kappa")
+    axes[0].set_ylabel("fstar_noise")
+    fig.colorbar(im, ax=axes, ticks=[0, 1, 2], label="0:converged, 1:stagnated, 2:diverged")
+    fig.suptitle("Polyak-HB Precision Phase Diagram")
+    fig.tight_layout()
+    fig.savefig(out_path, dpi=150)
+    plt.close(fig)
+
+
+def plot_real_validation(rows: list[dict], out_path: str):
+    _ensure_parent(out_path)
+    problems = ["ridge", "logistic"]
+    fig, axes = plt.subplots(1, 2, figsize=(11, 4.2))
+    for ax, prob in zip(axes, problems):
+        for r in rows:
+            if r["problem"] == prob:
+                ax.semilogy(np.maximum(r["losses"], 1e-16), label=f"{r['method']} (b2={r['beta2']})")
+        ax.set_title(f"{prob.capitalize()} Regression")
+        ax.set_xlabel("Iteration")
+        ax.set_ylabel("Loss")
+        ax.grid(True, which="both", alpha=0.3)
+        ax.legend(fontsize=8)
+    fig.tight_layout()
+    fig.savefig(out_path, dpi=150)
+    plt.close(fig)
