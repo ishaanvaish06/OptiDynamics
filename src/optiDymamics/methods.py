@@ -173,31 +173,51 @@ def run_polyak_hb(
     dists, losses, grads = [], [], []
     eps = dtype(1e-30)
     for k in range(iters):
+        if not np.all(np.isfinite(x)):
+            if dists:
+                dists.extend([dists[-1]] * (iters - len(dists)))
+                losses.extend([losses[-1]] * (iters - len(losses)))
+                grads.extend([grads[-1]] * (iters - len(grads)))
+            break
         d, l, g = _record_step(x, x_star, A, b, 0.0)
         dists.append(d)
         losses.append(l)
         grads.append(g)
         grad = A @ x - b
-        f_val = dtype(0.5 * np.dot(x, A @ x) - np.dot(b, x))
-        gap = max(dtype(f_val - f_star_hat), dtype(0.0))
-        if k == 0:
-            denom = np.dot(grad, grad) + eps
-            gamma = gap / denom
-            x_next = x - gamma * grad
+        f_val = float(0.5 * np.dot(x, A @ x) - np.dot(b, x))
+        gap_f = max(f_val - float(f_star_hat), 0.0)
+        g_norm2 = float(np.dot(grad, grad))
+        if not np.isfinite(gap_f) or not np.isfinite(g_norm2) or g_norm2 <= 1e-30:
+            gamma_f = 0.0
+            beta_f = 0.0
+            x_next = x.copy()
+        elif k == 0:
+            gamma_f = gap_f / g_norm2
+            beta_f = 0.0
+            x_next = x - dtype(gamma_f) * grad
         else:
             dx = x - x_prev
-            g_norm2 = np.dot(grad, grad)
-            dx_norm2 = np.dot(dx, dx)
-            g_dot_dx = np.dot(grad, dx)
+            dx_norm2 = float(np.dot(dx, dx))
+            g_dot_dx = float(np.dot(grad, dx))
             det = g_norm2 * dx_norm2 - g_dot_dx * g_dot_dx
-            if det > eps and gap > 0:
-                gamma = (gap * dx_norm2) / det
-                beta = -(gap * g_dot_dx) / det
-                beta = np.clip(beta, dtype(-0.99), dtype(0.99))
-                x_next = x - gamma * grad + beta * dx
+            if np.isfinite(det) and det > 1e-30 and gap_f > 0.0:
+                gamma_f = (gap_f * dx_norm2) / det
+                beta_f = -(gap_f * g_dot_dx) / det
+                if not np.isfinite(gamma_f) or not np.isfinite(beta_f):
+                    gamma_f = gap_f / g_norm2
+                    beta_f = 0.0
+                    x_next = x - dtype(gamma_f) * grad
+                else:
+                    beta_f = float(np.clip(beta_f, -0.99, 0.99))
+                    x_next = x - dtype(gamma_f) * grad + dtype(beta_f) * dx
             else:
-                gamma = gap / (g_norm2 + eps)
-                x_next = x - gamma * grad
+                gamma_f = gap_f / g_norm2
+                x_next = x - dtype(gamma_f) * grad
+        if not np.all(np.isfinite(x_next)):
+            dists.extend([dists[-1]] * (iters - len(dists)))
+            losses.extend([losses[-1]] * (iters - len(losses)))
+            grads.extend([grads[-1]] * (iters - len(grads)))
+            break
         x_prev = x
         x = x_next
     return {
